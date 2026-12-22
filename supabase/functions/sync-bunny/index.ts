@@ -38,19 +38,34 @@ Deno.serve(async (req: Request) => {
   if (action === "record-view") {
     const recordBody = body as Record<string, unknown>;
     const movieId = typeof recordBody.movieId === "string" ? recordBody.movieId.trim() : "";
-    const title = typeof recordBody.title === "string" ? recordBody.title.trim() : "";
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!supabaseUrl || !serviceRoleKey) {
       console.error("Missing Supabase URL or service role key for movie view tracking.");
       return json({ ok: false, error: "Movie view tracking is not configured on the server." }, 500);
     }
-    if (!movieId || movieId.length > 200 || !title || title.length > 300) {
-      return json({ ok: false, error: "Invalid movie view data." }, 400);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(movieId)) {
+      return json({ ok: false, error: "Invalid movie ID." }, 400);
     }
 
     const trackingClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+    const { data: movie, error: movieError } = await trackingClient
+      .from("catalogo")
+      .select("titulo")
+      .eq("id", movieId)
+      .maybeSingle();
+    if (movieError) {
+      console.error("Could not validate movie view:", movieError.message);
+      return json({ ok: false, error: "Could not validate this movie." }, 500);
+    }
+    if (!movie) {
+      return json({ ok: false, error: "Movie not found in the catalog." }, 404);
+    }
+
+    const title = typeof movie.titulo === "string" && movie.titulo.trim()
+      ? movie.titulo.trim()
+      : "Película";
     const { error: insertError } = await trackingClient.from("movie_view_events").insert({
       movie_id: movieId,
       movie_title: title,
@@ -104,29 +119,56 @@ Deno.serve(async (req: Request) => {
     return json({ ok: false, error: "Unsupported action." }, 400);
   }
 
-  const libraryId = Deno.env.get("BUNNY_LIBRARY_ID")?.trim();
-  const bunnyApiKey = Deno.env.get("BUNNY_API_KEY")?.trim();
-  const cdnHostname = Deno.env.get("BUNNY_CDN_HOSTNAME")?.trim();
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!libraryId || !bunnyApiKey || !cdnHostname || !serviceRoleKey) {
-    console.error("Missing Bunny or Supabase service secrets.");
-    return json({ ok: false, error: "Bunny sync is not configured on the server." }, 500);
+  if (!serviceRoleKey) {
+    console.error("Missing Supabase service role key.");
+    return json({ ok: false, error: "Server data access is not configured." }, 500);
   }
 
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   if (action === "views-24h") {
-    const { data: stats, error: statsError } = await supabase.rpc("movie_view_stats_24h");
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { error: cleanupError } = await supabase
+      .from("movie_view_events")
+      .delete()
+      .lt("viewed_at", cutoff);
+    if (cleanupError) {
+      console.error("Could not clean up expired movie views:", cleanupError.message);
+      return json({ ok: false, error: "Could not clean up expired movie views." }, 500);
+    }
+
+    const { data: statsRows, error: statsError } = await supabase.rpc("movie_view_stats_24h");
     if (statsError) {
       console.error("Could not load 24-hour movie view stats:", statsError.message);
       return json({ ok: false, error: "Could not load 24-hour movie view stats." }, 500);
     }
-    if (!stats || typeof stats !== "object" || !Array.isArray((stats as { movies?: unknown }).movies)) {
+    if (!Array.isArray(statsRows)) {
       console.error("Movie view stats function returned an invalid response.");
       return json({ ok: false, error: "Movie view stats are unavailable." }, 500);
     }
-    return json({ ok: true, ...stats });
+
+    const movies: Array<{ movieId: string; title: string; views: number }> = [];
+    for (const row of statsRows) {
+      if (!row || typeof row !== "object") continue;
+      const stat = row as Record<string, unknown>;
+      const movieId = typeof stat.movie_id === "string" ? stat.movie_id : "";
+      const title = typeof stat.movie_title === "string" ? stat.movie_title : "Película";
+      const views = Number(stat.views);
+      if (!movieId || !Number.isFinite(views) || views < 0) continue;
+      movies.push({ movieId, title, views });
+    }
+    const totalViews = movies.reduce((total, movie) => total + movie.views, 0);
+    return json({ ok: true, totalViews, movies });
+  }
+
+  const libraryId = Deno.env.get("BUNNY_LIBRARY_ID")?.trim();
+  const bunnyApiKey = Deno.env.get("BUNNY_API_KEY")?.trim();
+  const cdnHostname = Deno.env.get("BUNNY_CDN_HOSTNAME")?.trim();
+  if (!libraryId || !bunnyApiKey || !cdnHostname) {
+    console.error("Missing Bunny sync secrets.");
+    return json({ ok: false, error: "Bunny sync is not configured on the server." }, 500);
   }
 
   const videos: Array<{ guid: string; title: string; thumbnailFileName: string }> = [];
