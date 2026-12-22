@@ -24,11 +24,58 @@ Deno.serve(async (req: Request) => {
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ ok: false, error: "Invalid JSON request body." }, 400);
+  }
+  if (!body || typeof body !== "object") {
+    return json({ ok: false, error: "Invalid request body." }, 400);
+  }
+
+  const action = (body as Record<string, unknown>).action;
+  if (action === "record-view") {
+    const recordBody = body as Record<string, unknown>;
+    const movieId = typeof recordBody.movieId === "string" ? recordBody.movieId.trim() : "";
+    const title = typeof recordBody.title === "string" ? recordBody.title.trim() : "";
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !serviceRoleKey) {
+      console.error("Missing Supabase URL or service role key for movie view tracking.");
+      return json({ ok: false, error: "Movie view tracking is not configured on the server." }, 500);
+    }
+    if (!movieId || movieId.length > 200 || !title || title.length > 300) {
+      return json({ ok: false, error: "Invalid movie view data." }, 400);
+    }
+
+    const trackingClient = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { error: insertError } = await trackingClient.from("movie_view_events").insert({
+      movie_id: movieId,
+      movie_title: title,
+    });
+    if (insertError) {
+      console.error("Could not record movie view:", insertError.message);
+      return json({ ok: false, error: "Could not record this movie view." }, 500);
+    }
+
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { error: cleanupError } = await trackingClient
+      .from("movie_view_events")
+      .delete()
+      .lt("viewed_at", cutoff);
+    if (cleanupError) {
+      console.error("Could not clean up expired movie views:", cleanupError.message);
+      return json({ ok: false, error: "Could not clean up expired movie views." }, 500);
+    }
+    return json({ ok: true });
+  }
+
   const adminEmail = Deno.env.get("SYNC_ADMIN_EMAIL")?.trim().toLowerCase();
   const anonKey = req.headers.get("apikey") || Deno.env.get("SUPABASE_ANON_KEY");
   const authorization = req.headers.get("authorization") || "";
   const accessToken = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
-
   if (!supabaseUrl || !adminEmail || !anonKey) {
     console.error("Missing Supabase URL, public API key, or SYNC_ADMIN_EMAIL.");
     return json({ ok: false, error: "Server authentication is not configured." }, 500);
@@ -50,21 +97,10 @@ Deno.serve(async (req: Request) => {
     return json({ ok: false, error: "This account is not authorized to administer KD Play." }, 403);
   }
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return json({ ok: false, error: "Invalid JSON request body." }, 400);
-  }
-  if (!body || typeof body !== "object") {
-    return json({ ok: false, error: "Invalid request body." }, 400);
-  }
-
-  const action = (body as Record<string, unknown>).action;
   if (action === "authorize") {
     return json({ ok: true, authorized: true });
   }
-  if (action !== "sync") {
+  if (action !== "sync" && action !== "views-24h") {
     return json({ ok: false, error: "Unsupported action." }, 400);
   }
 
@@ -80,6 +116,19 @@ Deno.serve(async (req: Request) => {
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  if (action === "views-24h") {
+    const { data: stats, error: statsError } = await supabase.rpc("movie_view_stats_24h");
+    if (statsError) {
+      console.error("Could not load 24-hour movie view stats:", statsError.message);
+      return json({ ok: false, error: "Could not load 24-hour movie view stats." }, 500);
+    }
+    if (!stats || typeof stats !== "object" || !Array.isArray((stats as { movies?: unknown }).movies)) {
+      console.error("Movie view stats function returned an invalid response.");
+      return json({ ok: false, error: "Movie view stats are unavailable." }, 500);
+    }
+    return json({ ok: true, ...stats });
+  }
+
   const videos: Array<{ guid: string; title: string; thumbnailFileName: string }> = [];
 
   for (let page = 1; page <= MAX_PAGES; page += 1) {
