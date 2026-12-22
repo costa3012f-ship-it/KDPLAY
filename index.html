@@ -159,11 +159,11 @@
         <div>
           <h2 class="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
             <span>Catálogo de Películas</span>
-            <span class="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-300">
+            <span id="catalogAccessBadge" class="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-300">
               <i class="fa-solid fa-lock mr-1"></i>Solo PIN
             </span>
           </h2>
-          <p class="text-xs text-zinc-400 mt-0.5">Acceso protegido con sesión única activa por dispositivo.</p>
+          <p id="catalogAccessDescription" class="text-xs text-zinc-400 mt-0.5">Acceso protegido con sesión única activa por dispositivo.</p>
         </div>
 
         <div class="relative w-full sm:w-64">
@@ -481,6 +481,17 @@
             </button>
           </div>
 
+          <div class="p-3.5 rounded-xl bg-kd-bg border border-kd-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div>
+              <p class="font-bold text-white">Acceso al catalogo</p>
+              <p id="movieAccessModeStatus" class="text-zinc-400 mt-0.5">Cargando modo de acceso...</p>
+            </div>
+            <label class="inline-flex items-center gap-2 text-zinc-200 cursor-pointer shrink-0">
+              <input id="moviePinRequiredInput" type="checkbox" class="accent-red-500" />
+              <span>Solicitar PIN para ver peliculas</span>
+            </label>
+          </div>
+
           <form id="movieForm" class="space-y-3 p-4 rounded-xl bg-kd-bg border border-kd-border">
             <input id="movieEditIdInput" type="hidden" />
             <div class="flex items-center justify-between">
@@ -703,8 +714,10 @@
         pins: 'kd_play_pins_v2',
         session: 'kd_play_movie_session_v2',
         poll: 'kd_play_poll_v1',
+        moviePinRequired: 'kd_play_movie_pin_required_v1',
         pinDays: 'kd_play_default_pin_days_v1'
       };
+      const MOVIE_ACCESS_CONFIG_ID = 'movie_access_mode';
 
       const DEFAULT_SETTINGS = {
         supabaseUrl: 'https://formzosxdrqlkhmcwvcs.supabase.co',
@@ -876,6 +889,7 @@
       let localPins = loadJson(STORAGE_KEYS.pins, []);
       let movieSession = loadJson(STORAGE_KEYS.session, null);
       let pollData = Object.assign({}, DEFAULT_POLL, loadJson(STORAGE_KEYS.poll, DEFAULT_POLL));
+      let moviePinRequired = loadJson(STORAGE_KEYS.moviePinRequired, true) !== false;
 
       let supabaseClient = null;
       let pendingMovieToPlay = null;
@@ -1039,6 +1053,85 @@
           }
         } catch {
           // Respaldo silencioso
+        }
+      }
+
+      function renderMovieAccessMode() {
+        const input = document.getElementById('moviePinRequiredInput');
+        const status = document.getElementById('movieAccessModeStatus');
+        const badge = document.getElementById('catalogAccessBadge');
+        const description = document.getElementById('catalogAccessDescription');
+        if (input) input.checked = moviePinRequired;
+        if (badge) {
+          badge.className = moviePinRequired
+            ? 'px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-300'
+            : 'px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300';
+          badge.innerHTML = moviePinRequired
+            ? '<i class="fa-solid fa-lock mr-1"></i>Solo PIN'
+            : '<i class="fa-solid fa-unlock mr-1"></i>Acceso gratis';
+        }
+        if (description) {
+          description.textContent = moviePinRequired
+            ? 'Acceso protegido con PIN y sesión única activa por dispositivo.'
+            : 'Todas las películas están disponibles gratis.';
+        }
+        if (status) {
+          status.textContent = moviePinRequired
+            ? 'Las películas requieren un PIN.'
+            : 'Las películas están disponibles gratis.';
+        }
+      }
+
+      async function syncMovieAccessModeFromSupabase() {
+        const status = document.getElementById('movieAccessModeStatus');
+        if (!supabaseClient) {
+          renderMovieAccessMode();
+          if (status) status.textContent = 'Sin conexión a Supabase; se usa el modo guardado en este dispositivo.';
+          return;
+        }
+        try {
+          const { data, error } = await supabaseClient
+            .from('votacion_kd')
+            .select('activa')
+            .eq('id', MOVIE_ACCESS_CONFIG_ID)
+            .limit(1);
+
+          if (error) throw error;
+          if (Array.isArray(data) && data.length > 0) {
+            moviePinRequired = data[0].activa !== false;
+            saveJson(STORAGE_KEYS.moviePinRequired, moviePinRequired);
+          }
+          renderCatalog();
+          renderMovieAccessMode();
+        } catch (err) {
+          renderMovieAccessMode();
+          if (status) status.textContent = 'No se pudo sincronizar el modo: ' + (err.message || 'Error de Supabase');
+        }
+      }
+
+      async function saveMovieAccessModeToSupabase(required) {
+        if (!supabaseClient) return { ok: false, reason: 'Sin conexion a Supabase' };
+        try {
+          const payload = {
+            id: MOVIE_ACCESS_CONFIG_ID,
+            pregunta: 'movie_access_mode',
+            subtitulo: required ? 'PIN requerido' : 'Acceso gratis',
+            activa: required,
+            opcion_1: 'Anime',
+            votos_1: 0,
+            opcion_2: 'Accion',
+            votos_2: 0,
+            opcion_3: 'Terror',
+            votos_3: 0,
+            actualizado_en: new Date().toISOString()
+          };
+          const { error } = await supabaseClient
+            .from('votacion_kd')
+            .upsert([payload], { onConflict: 'id' });
+          if (error) return { ok: false, reason: error.message || 'Error de Supabase' };
+          return { ok: true, reason: '' };
+        } catch (err) {
+          return { ok: false, reason: (err && err.message) || 'Error de red' };
         }
       }
 
@@ -1508,6 +1601,9 @@
         }
         grid.innerHTML = filtered.map(function (m) {
           const resolvedPoster = m.poster || extractBunnyThumb(m.videoUrl);
+          const accessBadge = moviePinRequired
+            ? '<span class="px-2 py-0.5 rounded-md bg-black/70 border border-amber-500/30 text-[10px] font-bold text-amber-300"><i class="fa-solid fa-lock mr-1"></i>PIN</span>'
+            : '<span class="px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-500/30 text-[10px] font-bold text-emerald-300">GRATIS</span>';
           const posterBg = resolvedPoster
             ? '<img src="' + escapeHtml(resolvedPoster) + '" alt="' + escapeHtml(m.title) + '" onerror="this.style.display=\'none\'" class="absolute inset-0 w-full h-full object-cover opacity-70 group-hover:scale-105 transition duration-500" loading="lazy" />'
             : '<div class="absolute inset-0 bg-gradient-to-b ' + (m.gradient || 'from-slate-800 to-kd-card') + '"></div>';
@@ -1517,7 +1613,7 @@
               posterBg +
               '<div class="relative z-10 h-full p-3.5 sm:p-4 flex flex-col justify-between bg-gradient-to-t from-black/90 via-black/25 to-black/40">' +
                 '<div class="flex items-center justify-between gap-2">' +
-                  '<span class="px-2 py-0.5 rounded-md bg-black/70 border border-amber-500/30 text-[10px] font-bold text-amber-300"><i class="fa-solid fa-lock mr-1"></i>PIN</span>' +
+                  accessBadge +
                   '<span class="text-[10px] font-semibold text-zinc-300">' + escapeHtml(m.year || '2026') + '</span>' +
                 '</div>' +
                 '<div>' +
@@ -1555,7 +1651,9 @@
           const headers = { 'Content-Type': 'application/json' };
           if (anonKey) {
             headers['apikey'] = anonKey;
-            headers['Authorization'] = 'Bearer ' + anonKey;
+            if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(anonKey)) {
+              headers['Authorization'] = 'Bearer ' + anonKey;
+            }
           }
           const res = await fetch('https://formzosxdrqlkhmcwvcs.supabase.co/functions/v1/sync-bunny', {
             method: 'POST',
@@ -1568,6 +1666,12 @@
           });
           const data = await res.json().catch(function () { return {}; });
           if (!res.ok || data.ok === false) {
+            if (res.status === 401) {
+              const authHint = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(anonKey)
+                ? 'Supabase o Bunny rechazó la autenticación. Verifica que la Bunny Read-Only API Key corresponda a esta Library ID.'
+                : 'La Publishable Key no es un JWT y no se envía como Authorization. Si sync-bunny exige JWT, usa una JWT válida; si desactivas verify_jwt, protege la función con autenticación propia. Verifica también la Bunny Read-Only API Key.';
+              throw new Error('HTTP 401 Unauthorized. ' + authHint);
+            }
             throw new Error(data.error || ('HTTP ' + res.status));
           }
 
@@ -1719,6 +1823,10 @@
       function requestPlayMovie(movieId) {
         const movie = movies.find(function (m) { return m.id === movieId; });
         if (!movie) return;
+        if (!moviePinRequired) {
+          openPlayerModal({ title: movie.title, meta: (movie.genre || 'Cine') + ' · Acceso gratis', rawUrl: movie.videoUrl });
+          return;
+        }
         if (movieSession && movieSession.pin && movieSession.sessionToken) {
           verifyActiveSessionToken().then(function (ok) {
             if (ok) {
@@ -1953,10 +2061,12 @@
       function openAdminModal() {
         setDefaultPinDays(getDefaultPinDays());
         populateSettingsForm();
+        renderMovieAccessMode();
         renderAdminLists();
         renderAdminPollTab();
         syncSponsorsFromSupabase();
         syncPollFromSupabase();
+        syncMovieAccessModeFromSupabase();
         fetchPinsFromSupabase();
         switchAdminTab('live');
         document.getElementById('adminModal').classList.remove('hidden');
@@ -2515,6 +2625,29 @@
 
         // Movie Form
         document.getElementById('manualBunnySyncBtn').addEventListener('click', function () { syncBunnyStream(true); });
+        document.getElementById('moviePinRequiredInput').addEventListener('change', async function (e) {
+          const input = e.target;
+          const previous = moviePinRequired;
+          const next = input.checked;
+          const status = document.getElementById('movieAccessModeStatus');
+          input.disabled = true;
+          moviePinRequired = next;
+          renderCatalog();
+          if (status) status.textContent = 'Guardando modo de acceso para todos los dispositivos...';
+
+          const saved = await saveMovieAccessModeToSupabase(next);
+          if (!saved.ok) {
+            moviePinRequired = previous;
+            renderCatalog();
+            renderMovieAccessMode();
+            showToast('No se pudo guardar el modo de acceso: ' + saved.reason, 'error');
+          } else {
+            saveJson(STORAGE_KEYS.moviePinRequired, next);
+            renderMovieAccessMode();
+            showToast(next ? 'Se solicitara PIN para todas las peliculas.' : 'Todas las peliculas ahora son gratis.', 'success');
+          }
+          input.disabled = false;
+        });
         document.getElementById('movieCancelEditBtn').addEventListener('click', resetMovieForm);
         document.getElementById('movieForm').addEventListener('submit', function (e) {
           e.preventDefault();
@@ -2711,7 +2844,7 @@
         try { renderCatalog(); } catch {}
         try { renderPollSection(); } catch {}
         try { bindEvents(); } catch {}
-        try { initSupabase(); startSessionHeartbeat(); syncCatalogFromSupabase(); syncPollFromSupabase(); syncSponsorsFromSupabase(); } catch {}
+        try { initSupabase(); startSessionHeartbeat(); syncCatalogFromSupabase(); syncPollFromSupabase(); syncSponsorsFromSupabase(); syncMovieAccessModeFromSupabase(); } catch {}
         try { if (settings.bunnyApiKey) syncBunnyStream(false); } catch {}
         try { if (new URLSearchParams(window.location.search).get('admin') === '1') openAdminGate(); } catch {}
       });
