@@ -70,8 +70,9 @@ Deno.serve(async (req: Request) => {
 
   const libraryId = Deno.env.get("BUNNY_LIBRARY_ID")?.trim();
   const bunnyApiKey = Deno.env.get("BUNNY_API_KEY")?.trim();
+  const cdnHostname = Deno.env.get("BUNNY_CDN_HOSTNAME")?.trim();
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!libraryId || !bunnyApiKey || !serviceRoleKey) {
+  if (!libraryId || !bunnyApiKey || !cdnHostname || !serviceRoleKey) {
     console.error("Missing Bunny or Supabase service secrets.");
     return json({ ok: false, error: "Bunny sync is not configured on the server." }, 500);
   }
@@ -79,7 +80,7 @@ Deno.serve(async (req: Request) => {
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const videos: Array<{ guid: string; title: string }> = [];
+  const videos: Array<{ guid: string; title: string; thumbnailFileName: string }> = [];
 
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const url = new URL(
@@ -113,7 +114,11 @@ Deno.serve(async (req: Request) => {
 
     for (const item of listing.items) {
       if (!item || typeof item !== "object") continue;
-      const video = item as { guid?: unknown; title?: unknown };
+      const video = item as {
+        guid?: unknown;
+        title?: unknown;
+        thumbnailFileName?: unknown;
+      };
       const guid = typeof video.guid === "string" ? video.guid.trim() : "";
       if (!guid) continue;
       videos.push({
@@ -121,6 +126,10 @@ Deno.serve(async (req: Request) => {
         title: typeof video.title === "string" && video.title.trim()
           ? video.title.trim()
           : "Sin título",
+        thumbnailFileName: typeof video.thumbnailFileName === "string" &&
+            video.thumbnailFileName.trim()
+          ? video.thumbnailFileName.trim()
+          : "thumbnail.jpg",
       });
     }
 
@@ -146,7 +155,7 @@ Deno.serve(async (req: Request) => {
       genero: "General",
       calidad: "HD",
       pin: "PIN",
-      portada_url: `https://vz-${libraryId}.b-cdn.net/${video.guid}/thumbnail.jpg`,
+      portada_url: `https://${cdnHostname}/${video.guid}/${encodeURIComponent(video.thumbnailFileName)}`,
       video_url: videoUrl,
       destacado: false,
       activo: true,
