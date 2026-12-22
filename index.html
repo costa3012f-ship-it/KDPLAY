@@ -423,13 +423,13 @@
     </div>
   </div>
 
-  <!-- Admin Panel Modal (6 Tabs) -->
+<!-- Admin Panel Modal (7 Tabs) -->
   <div id="adminModal" class="fixed inset-0 z-50 hidden bg-black/88 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
     <div class="modal-animate max-w-4xl mx-auto rounded-2xl bg-kd-surface border border-kd-border overflow-hidden my-4 shadow-2xl">
       <div class="px-5 py-4 border-b border-kd-border flex items-center justify-between gap-3 bg-kd-card">
         <div>
           <h3 class="text-base font-black text-white">Panel Admin — KD Play</h3>
-          <p class="text-[11px] text-zinc-400">En Vivo · Catálogo · Patrocinadores · PINs · Ajustes · Votación</p>
+          <p class="text-[11px] text-zinc-400">En Vivo · Catálogo · Audiencia · Patrocinadores · PINs · Ajustes · Votación</p>
         </div>
         <div class="flex items-center gap-2">
           <button id="signOutAdminBtn" type="button" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition">Cerrar sesión</button>
@@ -442,6 +442,7 @@
       <div class="px-5 py-3 flex flex-wrap sm:flex-nowrap overflow-x-auto no-scrollbar gap-2 border-b border-kd-border bg-kd-surface" id="adminTabsBar">
         <button type="button" data-tab="live" class="admin-tab px-3.5 py-1.5 rounded-xl text-xs font-bold bg-red-600 text-white transition">En Vivo</button>
         <button type="button" data-tab="catalog" class="admin-tab px-3.5 py-1.5 rounded-xl text-xs font-bold bg-kd-card text-zinc-300 hover:text-white transition">Catálogo</button>
+        <button type="button" data-tab="viewers" class="admin-tab px-3.5 py-1.5 rounded-xl text-xs font-bold bg-kd-card text-zinc-300 hover:text-white transition">Viendo ahora</button>
         <button type="button" data-tab="sponsors" class="admin-tab px-3.5 py-1.5 rounded-xl text-xs font-bold bg-kd-card text-zinc-300 hover:text-white transition">Patrocinadores</button>
         <button type="button" data-tab="pins" class="admin-tab px-3.5 py-1.5 rounded-xl text-xs font-bold bg-kd-card text-zinc-300 hover:text-white transition">PINs</button>
         <button type="button" data-tab="settings" class="admin-tab px-3.5 py-1.5 rounded-xl text-xs font-bold bg-kd-card text-zinc-300 hover:text-white transition">Ajustes</button>
@@ -650,7 +651,7 @@
           <div id="adminPinsList" class="space-y-2 text-xs"></div>
         </div>
 
-        <!-- TAB 5: AJUSTES -->
+<!-- TAB 6: AJUSTES -->
         <div id="tab-settings" class="admin-panel hidden space-y-4">
           <form id="settingsForm" class="space-y-3 p-4 rounded-xl bg-kd-bg border border-kd-border">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -682,7 +683,7 @@
           </form>
         </div>
 
-        <!-- TAB 6: VOTACION -->
+<!-- TAB 7: VOTACION -->
         <div id="tab-poll" class="admin-panel hidden space-y-4">
           <div class="p-3 rounded-xl bg-amber-950/35 border border-amber-700/40 text-xs text-amber-200 flex items-start gap-2">
             <i class="fa-solid fa-poll mt-0.5"></i>
@@ -938,6 +939,8 @@
 
       let supabaseClient = null;
       let supabaseAuthSubscription = null;
+      let moviePresenceChannel = null;
+      let adminMoviePresenceChannel = null;
       let pendingMovieToPlay = null;
       let sponsorIndex = 0;
       let sponsorTimer = null;
@@ -1881,13 +1884,13 @@
         const movie = movies.find(function (m) { return m.id === movieId; });
         if (!movie) return;
         if (!moviePinRequired) {
-          openPlayerModal({ title: movie.title, meta: (movie.genre || 'Cine') + ' · Acceso gratis', rawUrl: movie.videoUrl });
+          openPlayerModal({ title: movie.title, meta: (movie.genre || 'Cine') + ' · Acceso gratis', rawUrl: movie.videoUrl, movieId: movie.id });
           return;
         }
         if (movieSession && movieSession.pin && movieSession.sessionToken) {
           verifyActiveSessionToken().then(function (ok) {
             if (ok) {
-              openPlayerModal({ title: movie.title, meta: (movie.genre || 'Cine') + ' · PIN ' + movieSession.pin, rawUrl: movie.videoUrl });
+              openPlayerModal({ title: movie.title, meta: (movie.genre || 'Cine') + ' · PIN ' + movieSession.pin, rawUrl: movie.videoUrl, movieId: movie.id });
             }
           });
           return;
@@ -1923,7 +1926,144 @@
         }
       }
 
+      function startMoviePresence(movie) {
+        stopMoviePresence();
+        if (!supabaseClient) initSupabase();
+        if (!supabaseClient) {
+          console.error('Could not track movie viewing because Supabase is not configured.');
+          return;
+        }
+
+        const channel = supabaseClient.channel('kdplay-movie-watchers', {
+          config: { presence: { key: 'viewer-' + generateToken() } }
+        });
+        moviePresenceChannel = channel;
+        const presence = {
+          kind: 'movie',
+          movieId: String(movie.id),
+          title: String(movie.title || 'Película')
+        };
+        channel.subscribe(function (status) {
+          if (moviePresenceChannel !== channel) return;
+          if (status === 'SUBSCRIBED') {
+            channel.track(presence).then(function (result) {
+              if (result !== 'ok') console.error('Could not publish movie viewing presence:', result);
+            }).catch(function (error) {
+              console.error('Could not publish movie viewing presence:', error);
+            });
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            console.error('Movie viewing presence channel failed:', status);
+            moviePresenceChannel = null;
+            supabaseClient.removeChannel(channel).catch(function (error) {
+              console.error('Could not remove failed movie presence channel:', error);
+            });
+          }
+        });
+      }
+
+      function stopMoviePresence() {
+        const channel = moviePresenceChannel;
+        moviePresenceChannel = null;
+        if (!channel || !supabaseClient) return;
+        supabaseClient.removeChannel(channel).then(function (status) {
+          if (status !== 'ok') console.error('Could not stop movie viewing presence:', status);
+        }).catch(function (error) {
+          console.error('Could not stop movie viewing presence:', error);
+        });
+      }
+
+      function renderMovieViewerStats(channel) {
+        const totalEl = document.getElementById('movieViewerTotal');
+        const listEl = document.getElementById('movieViewerList');
+        if (!totalEl || !listEl) return;
+
+        const state = channel.presenceState();
+        const viewersByMovie = new Map();
+        let total = 0;
+        Object.keys(state).forEach(function (key) {
+          const presences = state[key];
+          if (!Array.isArray(presences)) return;
+          const presence = presences.find(function (entry) {
+            return entry && entry.kind === 'movie' && entry.movieId;
+          });
+          if (!presence) return;
+          total += 1;
+          const id = String(presence.movieId);
+          const current = viewersByMovie.get(id) || {
+            title: String(presence.title || 'Película'),
+            count: 0
+          };
+          current.count += 1;
+          viewersByMovie.set(id, current);
+        });
+
+        totalEl.textContent = String(total);
+        const moviesNow = Array.from(viewersByMovie.values()).sort(function (a, b) {
+          return b.count - a.count || a.title.localeCompare(b.title);
+        });
+        if (moviesNow.length === 0) {
+          listEl.innerHTML = '<p class="p-3 rounded-xl bg-kd-bg border border-kd-border text-zinc-400">No hay sesiones viendo películas ahora.</p>';
+          return;
+        }
+        listEl.innerHTML = moviesNow.map(function (movie) {
+          return '<div class="p-3 rounded-xl bg-kd-bg border border-kd-border flex items-center justify-between gap-3">' +
+            '<span class="font-bold text-white">' + escapeHtml(movie.title) + '</span>' +
+            '<span class="shrink-0 rounded-lg bg-emerald-950/50 px-2.5 py-1 font-mono font-bold text-emerald-300">' +
+              movie.count + (movie.count === 1 ? ' sesión' : ' sesiones') +
+            '</span>' +
+          '</div>';
+        }).join('');
+      }
+
+      function startAdminMoviePresence() {
+        const statusEl = document.getElementById('movieViewerStatus');
+        if (!supabaseClient) initSupabase();
+        if (!supabaseClient) {
+          if (statusEl) statusEl.textContent = 'No se pudo conectar con Supabase.';
+          return;
+        }
+        if (adminMoviePresenceChannel) {
+          renderMovieViewerStats(adminMoviePresenceChannel);
+          return;
+        }
+
+        if (statusEl) statusEl.textContent = 'Conectando en tiempo real...';
+        const channel = supabaseClient.channel('kdplay-movie-watchers', {
+          config: { presence: { key: 'admin-' + generateToken() } }
+        });
+        adminMoviePresenceChannel = channel;
+        channel.on('presence', { event: 'sync' }, function () {
+          if (adminMoviePresenceChannel === channel) renderMovieViewerStats(channel);
+        });
+        channel.subscribe(function (status) {
+          if (adminMoviePresenceChannel !== channel) return;
+          if (status === 'SUBSCRIBED') {
+            if (statusEl) statusEl.textContent = 'Actualizado en tiempo real.';
+            renderMovieViewerStats(channel);
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            if (statusEl) statusEl.textContent = 'No se pudo conectar al contador en tiempo real.';
+            console.error('Admin movie presence channel failed:', status);
+            adminMoviePresenceChannel = null;
+            supabaseClient.removeChannel(channel).catch(function (error) {
+              console.error('Could not remove failed admin movie presence channel:', error);
+            });
+          }
+        });
+      }
+
+      function stopAdminMoviePresence() {
+        const channel = adminMoviePresenceChannel;
+        adminMoviePresenceChannel = null;
+        if (!channel || !supabaseClient) return;
+        supabaseClient.removeChannel(channel).then(function (status) {
+          if (status !== 'ok') console.error('Could not stop admin movie presence:', status);
+        }).catch(function (error) {
+          console.error('Could not stop admin movie presence:', error);
+        });
+      }
+
       function openPlayerModal(opts) {
+        stopMoviePresence();
         cleanupPlayerMedia();
         document.getElementById('playerTitle').textContent = opts.title || 'Reproduciendo';
         document.getElementById('playerMeta').textContent = opts.meta || '';
@@ -1967,9 +2107,11 @@
         }
 
         document.getElementById('playerModal').classList.remove('hidden');
+        if (opts.movieId) startMoviePresence({ id: opts.movieId, title: opts.title });
       }
 
       function closePlayerModal() {
+        stopMoviePresence();
         cleanupPlayerMedia();
         document.getElementById('playerModal').classList.add('hidden');
       }
@@ -2153,6 +2295,7 @@
       }
 
       function closeAdminModal() {
+        stopAdminMoviePresence();
         document.getElementById('adminModal').classList.add('hidden');
       }
 
@@ -2160,6 +2303,7 @@
         document.querySelectorAll('.admin-panel').forEach(function (panel) { panel.classList.add('hidden'); });
         const target = document.getElementById('tab-' + tabName);
         if (target) target.classList.remove('hidden');
+        if (tabName === 'viewers') startAdminMoviePresence();
         document.querySelectorAll('.admin-tab').forEach(function (btn) {
           const active = btn.getAttribute('data-tab') === tabName;
           btn.className = active
@@ -2618,7 +2762,25 @@
           showToast('Acceso activado con PIN ' + result.pin, 'success');
           const target = pendingMovieToPlay;
           closePinModal();
-          if (target) openPlayerModal({ title: target.title, meta: (target.genre || 'Cine') + ' · PIN ' + result.pin, rawUrl: target.videoUrl });
+        <!-- TAB: AUDIENCIA -->
+        <div id="tab-viewers" class="admin-panel hidden space-y-4">
+          <div class="p-4 rounded-xl bg-kd-bg border border-kd-border">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 class="text-sm font-extrabold text-white">Películas abiertas ahora</h4>
+                <p id="movieViewerStatus" class="text-xs text-zinc-400 mt-1">Conectando en tiempo real...</p>
+              </div>
+              <div class="rounded-xl bg-emerald-950/40 border border-emerald-700/40 px-5 py-3 text-center">
+                <p id="movieViewerTotal" class="text-2xl font-black text-emerald-300">0</p>
+                <p class="text-[10px] uppercase tracking-wider text-emerald-200">Sesiones activas</p>
+              </div>
+            </div>
+          </div>
+          <div id="movieViewerList" class="space-y-2 text-xs"></div>
+          <p class="text-[11px] text-zinc-500">Cuenta sesiones con el reproductor de una película abierto; no identifica personas únicas ni incluye transmisiones en vivo.</p>
+        </div>
+
+        <!-- TAB 6: AJUSTES -->
         });
 
         document.getElementById('closeIosModalBtn').addEventListener('click', function () { document.getElementById('iosInstallModal').classList.add('hidden'); });
