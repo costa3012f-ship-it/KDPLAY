@@ -140,6 +140,7 @@ Deno.serve(async (req: Request) => {
   const rows = videos.map((video) => {
     const videoUrl = `https://iframe.mediadelivery.net/embed/${libraryId}/${video.guid}`;
     return {
+      id: video.guid,
       titulo: video.title,
       tipo: "pelicula",
       genero: "General",
@@ -170,8 +171,8 @@ Deno.serve(async (req: Request) => {
     (existingRows || []).map((row) => [row.video_url, row.id]),
   );
   const upsertRows = rows.map((row) => {
-    const id = existingIds.get(row.video_url);
-    return id ? { ...row, id } : row;
+    const existingId = existingIds.get(row.video_url);
+    return { ...row, id: existingId || row.id };
   });
   const { error: upsertError } = await supabase
     .from("catalogo")
