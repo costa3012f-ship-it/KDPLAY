@@ -961,7 +961,9 @@
           if (window.supabase && settings.supabaseUrl && settings.supabaseAnonKey) {
             supabaseClient = window.supabase.createClient(settings.supabaseUrl.trim(), settings.supabaseAnonKey.trim());
             const { data } = supabaseClient.auth.onAuthStateChange(function (event) {
-              if (event === 'PASSWORD_RECOVERY') openAdminPasswordReset();
+              if (event === 'PASSWORD_RECOVERY' || (event === 'SIGNED_IN' && isPasswordRecoveryRedirect())) {
+                openAdminPasswordReset();
+              }
             });
             supabaseAuthSubscription = data.subscription;
           }
@@ -2115,11 +2117,19 @@
       }
 
       function openAdminPasswordReset() {
+        const modal = document.getElementById('adminPasswordResetModal');
+        if (!modal.classList.contains('hidden')) return;
         closeAdminGate();
         document.getElementById('adminPasswordResetMsg').textContent = '';
         document.getElementById('newAdminPasswordInput').value = '';
         document.getElementById('confirmAdminPasswordInput').value = '';
-        document.getElementById('adminPasswordResetModal').classList.remove('hidden');
+        modal.classList.remove('hidden');
+      }
+
+      function isPasswordRecoveryRedirect() {
+        const query = new URLSearchParams(window.location.search);
+        const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        return query.has('code') || query.get('type') === 'recovery' || hash.get('type') === 'recovery';
       }
 
       function closeAdminPasswordReset() {
@@ -3015,6 +3025,7 @@
         try { renderPollSection(); } catch {}
         try { bindEvents(); } catch {}
         try { initSupabase(); startSessionHeartbeat(); syncCatalogFromSupabase(); syncPollFromSupabase(); syncSponsorsFromSupabase(); syncMovieAccessModeFromSupabase(); } catch {}
+        if (isPasswordRecoveryRedirect()) openAdminPasswordReset();
         try { if (new URLSearchParams(window.location.search).get('admin') === '1') openAdminGate(); } catch {}
       });
     })();
