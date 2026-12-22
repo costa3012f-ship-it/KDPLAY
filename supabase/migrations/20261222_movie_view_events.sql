@@ -1,5 +1,5 @@
 create table if not exists public.movie_view_events (
-  id bigint generated always as identity primary key,
+  id uuid primary key default gen_random_uuid(),
   movie_id text not null,
   movie_title text not null,
   viewed_at timestamptz not null default now()
@@ -15,41 +15,20 @@ revoke all on table public.movie_view_events from PUBLIC, anon, authenticated;
 grant all on table public.movie_view_events to service_role;
 
 create or replace function public.movie_view_stats_24h()
-returns jsonb
-language plpgsql
+returns table(movie_id text, movie_title text, views bigint, last_viewed_at timestamptz)
+language sql
 security definer
 set search_path = ''
 as $function$
-declare
-  result jsonb;
-begin
-  delete from public.movie_view_events
-  where viewed_at < now() - interval '24 hours';
-
-  select jsonb_build_object(
-    'totalViews', coalesce(sum(stats.views), 0),
-    'movies', coalesce(
-      jsonb_agg(
-        jsonb_build_object(
-          'movieId', stats.movie_id,
-          'title', stats.movie_title,
-          'views', stats.views
-        )
-        order by stats.views desc, stats.movie_title
-      ),
-      '[]'::jsonb
-    )
-  )
-  into result
-  from (
-    select movie_id, max(movie_title) as movie_title, count(*)::integer as views
-    from public.movie_view_events
-    where viewed_at >= now() - interval '24 hours'
-    group by movie_id
-  ) as stats;
-
-  return result;
-end;
+  select
+    event.movie_id,
+    event.movie_title,
+    count(*)::bigint as views,
+    max(event.viewed_at) as last_viewed_at
+  from public.movie_view_events as event
+  where event.viewed_at >= now() - interval '24 hours'
+  group by event.movie_id, event.movie_title
+  order by count(*) desc, max(event.viewed_at) desc, event.movie_title asc;
 $function$;
 
 revoke all on function public.movie_view_stats_24h() from PUBLIC, anon, authenticated;
