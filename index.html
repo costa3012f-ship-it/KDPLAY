@@ -353,7 +353,7 @@
     </div>
   </div>
 
-  <!-- Admin Password Gate Modal -->
+  <!-- Admin Sign-In Modal -->
   <div id="adminGateModal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm p-4 flex items-center justify-center">
     <div class="modal-animate w-full max-w-sm rounded-2xl bg-kd-surface border border-kd-border p-5 space-y-3 shadow-2xl">
       <div class="flex items-center justify-between">
@@ -362,10 +362,19 @@
       </div>
       <form id="adminGateForm" class="space-y-3">
         <input
+          id="adminEmailInput"
+          type="email"
+          autocomplete="username"
+          required
+          placeholder="Correo de administrador"
+          class="w-full px-3.5 py-2.5 rounded-xl bg-kd-bg border border-kd-border text-sm text-white focus:outline-none focus:border-amber-500"
+        />
+        <input
           id="adminPassInput"
           type="password"
+          autocomplete="current-password"
           required
-          placeholder="Contraseña Admin"
+          placeholder="Contraseña"
           class="w-full px-3.5 py-2.5 rounded-xl bg-kd-bg border border-kd-border text-sm text-white focus:outline-none focus:border-amber-500"
         />
         <p id="adminGateMsg" class="text-xs text-red-400 min-h-[1rem]"></p>
@@ -385,9 +394,12 @@
           <h3 class="text-base font-black text-white">Panel Admin — KD Play</h3>
           <p class="text-[11px] text-zinc-400">En Vivo · Catálogo · Patrocinadores · PINs · Ajustes · Votación</p>
         </div>
-        <button id="closeAdminModalBtn" type="button" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition">
-          Cerrar <i class="fa-solid fa-xmark ml-1"></i>
-        </button>
+        <div class="flex items-center gap-2">
+          <button id="signOutAdminBtn" type="button" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition">Cerrar sesión</button>
+          <button id="closeAdminModalBtn" type="button" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition">
+            Cerrar <i class="fa-solid fa-xmark ml-1"></i>
+          </button>
+        </div>
       </div>
 
       <div class="px-5 py-3 flex flex-wrap sm:flex-nowrap overflow-x-auto no-scrollbar gap-2 border-b border-kd-border bg-kd-surface" id="adminTabsBar">
@@ -473,7 +485,7 @@
         <div id="tab-catalog" class="admin-panel hidden space-y-4">
           <div class="p-3.5 rounded-xl bg-kd-bg border border-kd-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div>
-              <p class="font-bold text-white">Sincronización Bunny Stream (Library <span id="bunnyLibLabel" class="text-amber-400">848260</span>)</p>
+              <p class="font-bold text-white">Sincronización Bunny Stream <span id="bunnyLibLabel" class="text-amber-400">configurada en servidor</span></p>
               <p id="bunnySyncStatus" class="text-zinc-400 mt-0.5">Listo para sincronizar con Bunny Stream.</p>
             </div>
             <button id="manualBunnySyncBtn" type="button" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold shrink-0 transition">
@@ -613,21 +625,12 @@
                 <label class="text-[11px] font-bold text-zinc-400">Supabase Publishable / Anon Key</label>
                 <input id="settingSupabaseKeyInput" type="text" class="w-full px-3 py-2 rounded-xl bg-kd-surface border border-kd-border text-xs text-white" />
               </div>
-              <div class="space-y-1">
-                <label class="text-[11px] font-bold text-zinc-400">Bunny Stream Library ID</label>
-                <input id="settingBunnyLibInput" type="text" required class="w-full px-3 py-2 rounded-xl bg-kd-surface border border-kd-border text-xs text-white" />
-              </div>
-              <div class="space-y-1">
-                <label class="text-[11px] font-bold text-zinc-400">Bunny Read-Only API Key (opcional)</label>
-                <input id="settingBunnyKeyInput" type="password" placeholder="Para sincronizar videos automáticamente" class="w-full px-3 py-2 rounded-xl bg-kd-surface border border-kd-border text-xs text-white" />
+              <div class="sm:col-span-2 p-3 rounded-xl bg-kd-surface border border-kd-border text-[11px] text-zinc-300">
+                Bunny API Key y Library ID se administran como secretos en Supabase. No se guardan ni se envían desde este navegador.
               </div>
               <div class="space-y-1">
                 <label class="text-[11px] font-bold text-zinc-400">WhatsApp Ventas (solo dígitos)</label>
                 <input id="settingWhatsappInput" type="text" required class="w-full px-3 py-2 rounded-xl bg-kd-surface border border-kd-border text-xs text-white" />
-              </div>
-              <div class="space-y-1">
-                <label class="text-[11px] font-bold text-zinc-400">Contraseña Admin</label>
-                <input id="settingAdminPassInput" type="text" required class="w-full px-3 py-2 rounded-xl bg-kd-surface border border-kd-border text-xs text-white" />
               </div>
             </div>
 
@@ -722,10 +725,7 @@
       const DEFAULT_SETTINGS = {
         supabaseUrl: 'https://formzosxdrqlkhmcwvcs.supabase.co',
         supabaseAnonKey: 'sb_publishable_trZa0oOycWcsnQrcy9Dn4Q_UvNQc_vI',
-        bunnyLibraryId: '848260',
-        bunnyApiKey: '',
-        whatsapp: '50232891585',
-        adminPassword: 'KD_ADMIN'
+        whatsapp: '50232891585'
       };
 
       const DEFAULT_LIVE_STREAMS = [
@@ -883,6 +883,14 @@
       // 3. STATE
       // =======================================================================
       let settings = Object.assign({}, DEFAULT_SETTINGS, loadJson(STORAGE_KEYS.settings, DEFAULT_SETTINGS));
+      const hadLegacyClientSettings =
+        Object.prototype.hasOwnProperty.call(settings, 'bunnyApiKey') ||
+        Object.prototype.hasOwnProperty.call(settings, 'adminPassword') ||
+        Object.prototype.hasOwnProperty.call(settings, 'bunnyLibraryId');
+      delete settings.bunnyApiKey;
+      delete settings.adminPassword;
+      delete settings.bunnyLibraryId;
+      if (hadLegacyClientSettings) saveJson(STORAGE_KEYS.settings, settings);
       let liveStreams = loadJson(STORAGE_KEYS.live, DEFAULT_LIVE_STREAMS);
       let movies = loadJson(STORAGE_KEYS.movies, DEFAULT_MOVIES);
       let sponsors = loadJson(STORAGE_KEYS.sponsors, DEFAULT_SPONSORS);
@@ -914,6 +922,33 @@
         } catch {
           supabaseClient = null;
         }
+      }
+
+      async function callSyncBunnyFunction(action, session) {
+        const anonKey = (settings.supabaseAnonKey || '').trim();
+        if (!settings.supabaseUrl || !anonKey || !session || !session.access_token) {
+          throw new Error('Inicia sesión con la cuenta administradora para continuar.');
+        }
+
+        const response = await fetch(settings.supabaseUrl.replace(/\/+$/, '') + '/functions/v1/sync-bunny', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': anonKey,
+            'Authorization': 'Bearer ' + session.access_token
+          },
+          body: JSON.stringify({ action: action })
+        });
+        let data;
+        try {
+          data = await response.json();
+        } catch {
+          throw new Error('La función de sincronización devolvió una respuesta inválida.');
+        }
+        if (!response.ok || !data || data.ok !== true) {
+          throw new Error((data && data.error) || ('HTTP ' + response.status));
+        }
+        return data;
       }
 
       // =======================================================================
@@ -1633,54 +1668,26 @@
       }
 
       async function syncBunnyStream(manual) {
-        const libId = (settings.bunnyLibraryId || '').trim();
-        const apiKey = (settings.bunnyApiKey || '').trim();
         const statusEl = document.getElementById('bunnySyncStatus');
         const labelEl = document.getElementById('bunnyLibLabel');
-        if (labelEl) labelEl.textContent = libId || '—';
-
-        if (!libId || !apiKey) {
-          if (statusEl) statusEl.textContent = 'Agrega tu Library ID y API Key de Bunny en Ajustes para sincronizar.';
-          if (manual) showToast('Configura Library ID y API Key en Ajustes.', 'info');
-          return;
-        }
-
+        const syncButton = document.getElementById('manualBunnySyncBtn');
+        if (labelEl) labelEl.textContent = 'servidor';
+        if (syncButton) syncButton.disabled = true;
         try {
           if (statusEl) statusEl.textContent = 'Sincronizando con Edge Function sync-bunny...';
-          const anonKey = (settings.supabaseAnonKey || '').trim();
-          const headers = { 'Content-Type': 'application/json' };
-          if (anonKey) {
-            headers['apikey'] = anonKey;
-            if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(anonKey)) {
-              headers['Authorization'] = 'Bearer ' + anonKey;
-            }
+          if (!supabaseClient) initSupabase();
+          if (!supabaseClient) {
+            throw new Error('Configura la conexión de Supabase en Ajustes.');
           }
-          const res = await fetch('https://formzosxdrqlkhmcwvcs.supabase.co/functions/v1/sync-bunny', {
-            method: 'POST',
-            headers: headers,
-            body: JSON.stringify({
-              libraryId: libId,
-              bunnyApiKey: apiKey,
-              cdnHostname: ''
-            })
-          });
-          const data = await res.json().catch(function () { return {}; });
-          if (!res.ok || data.ok === false) {
-            if (res.status === 401) {
-              const authHint = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(anonKey)
-                ? 'Supabase o Bunny rechazó la autenticación. Verifica que la Bunny Read-Only API Key corresponda a esta Library ID.'
-                : 'La Publishable Key no es un JWT y no se envía como Authorization. Si sync-bunny exige JWT, usa una JWT válida; si desactivas verify_jwt, protege la función con autenticación propia. Verifica también la Bunny Read-Only API Key.';
-              throw new Error('HTTP 401 Unauthorized. ' + authHint);
-            }
-            throw new Error(data.error || ('HTTP ' + res.status));
+          const { data: sessionData, error: sessionError } = await supabaseClient.auth.getSession();
+          if (sessionError) {
+            throw new Error('No se pudo validar la sesión de Supabase: ' + sessionError.message);
           }
-
-          const keyInput = document.getElementById('settingBunnyKeyInput');
-          if (keyInput) keyInput.value = '';
+          const data = await callSyncBunnyFunction('sync', sessionData.session);
 
           await syncCatalogFromSupabase();
           if (statusEl) {
-            statusEl.textContent = 'Sincronizado vía sync-bunny (' + (data.synced ?? 'OK') + ').';
+            statusEl.textContent = 'Sincronización completada: ' + data.synced + ' películas.';
           }
           if (manual) showToast('Catálogo sincronizado con Bunny.', 'success');
         } catch (err) {
@@ -1690,6 +1697,8 @@
               : (typeof err === 'string' ? err : 'Error de red o CORS al llamar a sync-bunny');
           if (statusEl) statusEl.textContent = 'Error al sincronizar (' + detail + ').';
           if (manual) showToast('Error al sincronizar Bunny: ' + detail, 'error');
+        } finally {
+          if (syncButton) syncButton.disabled = false;
         }
       }
 
@@ -2050,6 +2059,7 @@
       // =======================================================================
       function openAdminGate() {
         document.getElementById('adminGateMsg').textContent = '';
+        document.getElementById('adminEmailInput').value = '';
         document.getElementById('adminPassInput').value = '';
         document.getElementById('adminGateModal').classList.remove('hidden');
       }
@@ -2091,12 +2101,9 @@
       function populateSettingsForm() {
         document.getElementById('settingSupabaseUrlInput').value = settings.supabaseUrl || '';
         document.getElementById('settingSupabaseKeyInput').value = settings.supabaseAnonKey || '';
-        document.getElementById('settingBunnyLibInput').value = settings.bunnyLibraryId || '848260';
-        document.getElementById('settingBunnyKeyInput').value = settings.bunnyApiKey || '';
         document.getElementById('settingWhatsappInput').value = settings.whatsapp || '50232891585';
-        document.getElementById('settingAdminPassInput').value = settings.adminPassword || 'KD_ADMIN';
         const libLabel = document.getElementById('bunnyLibLabel');
-        if (libLabel) libLabel.textContent = settings.bunnyLibraryId || '848260';
+        if (libLabel) libLabel.textContent = 'servidor';
       }
 
       function applyWhatsappLinks() {
@@ -2551,17 +2558,51 @@
         document.getElementById('quickPollAdminBtn').addEventListener('click', openAdminGate);
         document.getElementById('closeAdminGateBtn').addEventListener('click', closeAdminGate);
         document.getElementById('cancelAdminGateBtn').addEventListener('click', closeAdminGate);
-        document.getElementById('adminGateForm').addEventListener('submit', function (e) {
+        document.getElementById('adminGateForm').addEventListener('submit', async function (e) {
           e.preventDefault();
-          if (document.getElementById('adminPassInput').value.trim() === (settings.adminPassword || 'KD_ADMIN')) {
+          const message = document.getElementById('adminGateMsg');
+          const submitButton = e.currentTarget.querySelector('button[type="submit"]');
+          message.textContent = 'Validando cuenta administradora...';
+          submitButton.disabled = true;
+          try {
+            if (!supabaseClient) initSupabase();
+            if (!supabaseClient) throw new Error('No se pudo conectar con Supabase.');
+            const { data, error } = await supabaseClient.auth.signInWithPassword({
+              email: document.getElementById('adminEmailInput').value.trim(),
+              password: document.getElementById('adminPassInput').value
+            });
+            if (error || !data.session) {
+              throw new Error('No se pudo iniciar sesión. Verifica el correo, la contraseña y la confirmación del correo.');
+            }
+            const authorization = await callSyncBunnyFunction('authorize', data.session);
+            if (authorization.authorized !== true) {
+              throw new Error('Esta cuenta no tiene permiso para administrar KD Play.');
+            }
+            message.textContent = '';
             closeAdminGate();
             openAdminModal();
-          } else {
-            document.getElementById('adminGateMsg').textContent = 'Contraseña incorrecta.';
+          } catch (err) {
+            if (supabaseClient) {
+              const { error: signOutError } = await supabaseClient.auth.signOut();
+              if (signOutError) console.error('Could not clear rejected admin session:', signOutError.message);
+            }
+            message.textContent = (err && err.message) ? err.message : 'Error al validar la cuenta.';
+          } finally {
+            submitButton.disabled = false;
           }
         });
 
         document.getElementById('closeAdminModalBtn').addEventListener('click', closeAdminModal);
+        document.getElementById('signOutAdminBtn').addEventListener('click', async function () {
+          if (!supabaseClient) return;
+          const { error } = await supabaseClient.auth.signOut();
+          if (error) {
+            showToast('No se pudo cerrar la sesión: ' + error.message, 'error');
+            return;
+          }
+          closeAdminModal();
+          showToast('Sesión de administrador cerrada.', 'info');
+        });
         document.querySelectorAll('.admin-tab').forEach(function (btn) {
           btn.addEventListener('click', function () { switchAdminTab(btn.getAttribute('data-tab')); });
         });
@@ -2801,16 +2842,12 @@
           e.preventDefault();
           settings.supabaseUrl = document.getElementById('settingSupabaseUrlInput').value.trim();
           settings.supabaseAnonKey = document.getElementById('settingSupabaseKeyInput').value.trim();
-          settings.bunnyLibraryId = document.getElementById('settingBunnyLibInput').value.trim() || '848260';
-          settings.bunnyApiKey = document.getElementById('settingBunnyKeyInput').value.trim();
           settings.whatsapp = document.getElementById('settingWhatsappInput').value.replace(/\D/g, '') || '50232891585';
-          settings.adminPassword = document.getElementById('settingAdminPassInput').value.trim() || 'KD_ADMIN';
           saveJson(STORAGE_KEYS.settings, settings);
           initSupabase();
           applyWhatsappLinks();
           populateSettingsForm();
           showToast('Ajustes guardados.', 'success');
-          if (settings.bunnyApiKey) syncBunnyStream(false);
         });
 
         document.getElementById('resetLocalCacheBtn').addEventListener('click', function () {
@@ -2845,7 +2882,6 @@
         try { renderPollSection(); } catch {}
         try { bindEvents(); } catch {}
         try { initSupabase(); startSessionHeartbeat(); syncCatalogFromSupabase(); syncPollFromSupabase(); syncSponsorsFromSupabase(); syncMovieAccessModeFromSupabase(); } catch {}
-        try { if (settings.bunnyApiKey) syncBunnyStream(false); } catch {}
         try { if (new URLSearchParams(window.location.search).get('admin') === '1') openAdminGate(); } catch {}
       });
     })();
